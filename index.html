@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Motion Table Tennis</title>
+<meta name="theme-color" content="#0b1020">
+<meta name="description" content="Offline motion-controlled table tennis. Play with mouse, touch, phone tilt or webcam motion.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+  :root{--accent:#ff5a36;--blue:#2f7bff;--ink:#eef2ff;--panel:rgba(12,16,34,.88)}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0b1020;color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:none}
+  #hud{position:fixed;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;pointer-events:none;z-index:5}
+  .sc{background:var(--panel);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:6px 14px;text-align:center;min-width:86px}
+  .sc b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
+  .sc span{font-size:11px;letter-spacing:.12em;opacity:.7}
+  .sc.serve{border-color:var(--accent);box-shadow:0 0 0 2px rgba(255,90,54,.35)}
+  #msg{position:fixed;top:38%;left:50%;transform:translate(-50%,-50%);font-size:clamp(20px,4vw,40px);font-weight:800;text-shadow:0 3px 14px rgba(0,0,0,.6);pointer-events:none;text-align:center;z-index:5;transition:opacity .25s}
+  #hint{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;opacity:.75;pointer-events:none;text-align:center;z-index:5;padding:0 12px}
+  #tools{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;display:flex;gap:6px;z-index:6}
+  #tools button{background:var(--panel);color:var(--ink);border:1px solid rgba(255,255,255,.15);border-radius:10px;width:40px;height:40px;font-size:18px;cursor:pointer}
+  #camPrev{position:fixed;left:10px;bottom:10px;width:128px;height:96px;border-radius:10px;border:2px solid rgba(255,255,255,.25);display:none;z-index:6;image-rendering:pixelated}
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,20,.72);backdrop-filter:blur(4px);z-index:10;padding:16px}
+  .overlay.hidden{display:none}
+  .card{background:var(--panel);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:22px;width:min(460px,100%);max-height:100%;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  h1{margin:0 0 4px;font-size:26px}
+  h1 em{font-style:normal;color:var(--accent)}
+  .sub{opacity:.7;font-size:14px;margin:0 0 16px}
+  .lbl{font-size:12px;letter-spacing:.12em;opacity:.65;margin:14px 0 6px;text-transform:uppercase}
+  .opts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .opt{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--ink);border-radius:12px;padding:10px 6px;cursor:pointer;font-size:14px;text-align:center}
+  .opt small{display:block;opacity:.6;font-size:11px;margin-top:2px}
+  .opt.on{background:rgba(255,90,54,.18);border-color:var(--accent)}
+  .big{width:100%;margin-top:18px;background:var(--accent);color:#fff;border:0;border-radius:12px;padding:14px;font-size:17px;font-weight:700;cursor:pointer}
+  .sec{width:100%;margin-top:8px;background:transparent;color:var(--ink);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:11px;font-size:15px;cursor:pointer}
+  .row{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:14px}
+  .tip{font-size:12.5px;opacity:.7;margin-top:10px;line-height:1.45}
+  .stat{font-size:13px;opacity:.75;margin-top:12px;text-align:center}
+  #offline{font-size:12px;opacity:.65;text-align:center;margin-top:10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="sc" id="scP"><span>YOU</span><b id="sP">0</b></div>
+  <div class="sc" id="scA"><span>CPU</span><b id="sA">0</b></div>
+</div>
+<div id="msg"></div>
+<div id="hint"></div>
+<div id="tools">
+  <button id="bCal" title="Recalibrate tilt" style="display:none">🎯</button>
+  <button id="bPause" title="Pause (P)">⏸</button>
+  <button id="bFs" title="Fullscreen">⛶</button>
+</div>
+<canvas id="camPrev" width="64" height="48"></canvas>
+<video id="vid" playsinline muted style="display:none"></video>
+
+<!-- Start menu -->
+<div class="overlay" id="menu">
+  <div class="card">
+    <h1>Motion <em>Table Tennis</em></h1>
+    <p class="sub">First to 11, win by 2. Works fully offline.</p>
+
+    <div class="lbl">Control</div>
+    <div class="opts" id="modeOpts">
+      <button class="opt on" data-mode="mouse">🖱️ Mouse<small>or touch</small></button>
+      <button class="opt" data-mode="tilt">📱 Tilt<small>phone gyro</small></button>
+      <button class="opt" data-mode="camera">📷 Camera<small>wave to play</small></button>
+    </div>
+
+    <div class="lbl">Difficulty</div>
+    <div class="opts" id="diffOpts">
+      <button class="opt" data-diff="easy">Easy</button>
+      <button class="opt on" data-diff="medium">Medium</button>
+      <button class="opt" data-diff="hard">Hard</button>
+    </div>
+
+    <div class="row"><span>Aim assist (shows where to meet the ball)</span><input type="checkbox" id="assist" checked></div>
+    <div class="row"><span>Sound</span><input type="checkbox" id="sound" checked></div>
+
+    <div class="tip" id="modeTip"></div>
+    <button class="big" id="bPlay">Play</button>
+    <button class="sec hidden" id="bInstall" style="display:none">⬇ Install app (play offline)</button>
+    <div class="stat" id="stats"></div>
+    <div id="offline"></div>
+  </div>
+</div>
+
+<!-- Pause / game over -->
+<div class="overlay hidden" id="pauseOv">
+  <div class="card" style="text-align:center">
+    <h1 id="pTitle">Paused</h1>
+    <p class="sub" id="pSub"></p>
+    <button class="big" id="bResume">Resume</button>
+    <button class="sec" id="bMenu">Main menu</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+// ---------- World constants (metres) ----------
+const L = 2.74, W = 1.525, NET = 0.1525, R = 0.02, G = 9.8, FLOOR = -0.76;
+const CAM = { x: 0, y: 0.6, z: -1.8 };
+const PZ = -0.3;         // player's hitting plane (near table end)
+const AZ = L + 0.3;      // CPU's hitting plane
+const REACH = { mouse: 0.17, tilt: 0.21, camera: 0.27 };
+const DIFF = {
+  easy:   { speed: 1.5, react: 0.28, err: 0.20, T: 0.72, noise: 0.07, reach: 0.15 },
+  medium: { speed: 2.3, react: 0.16, err: 0.11, T: 0.62, noise: 0.045, reach: 0.16 },
+  hard:   { speed: 3.3, react: 0.08, err: 0.05, T: 0.52, noise: 0.02, reach: 0.17 }
+};
+
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('mtt_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('mtt_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---------- Projection ----------
+let Ws = 0, Hs = 0, dpr = 1, f = 1, cx = 0, cy = 0;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  Ws = window.innerWidth; Hs = window.innerHeight;
+  cv.width = Ws * dpr; cv.height = Hs * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  f = Math.min(Ws * (Ws < Hs ? 1.0 : 0.7), Hs * 1.2);
+  cx = Ws / 2; cy = Hs * 0.33;
+}
+window.addEventListener('resize', resize); resize();
+function proj(x, y, z) { const d = Math.max(0.05, z - CAM.z); return [cx + (x - CAM.x) * f / d, cy - (y - CAM.y) * f / d, f / d]; }
+function unproj(sx, sy, z) { const d = z - CAM.z; return [(sx - cx) * d / f + CAM.x, CAM.y - (sy - cy) * d / f]; }
+
+// ---------- Settings ----------
+const settings = {
+  mode: store.get('mode', 'mouse'),
+  diff: store.get('diff', 'medium'),
+  assist: store.get('assist', true),
+  sound: store.get('sound', true)
+};
+
+// ---------- Game state ----------
+const S = {
+  running: false, paused: false,
+  ps: 0, as: 0, server: 'p', phase: 'serve', phaseT: 0,
+  lastHitter: null, bounced: false, scored: false,
+  ball: { x: 0, y: 0.2, z: 0, vx: 0, vy: 0, vz: 0 },
+  trail: [], msg: '', msgT: 0, rally: 0, bestRally: store.get('bestRally', 0)
+};
+const player = { x: 0, y: 0.25, tx: 0, ty: 0.25, vx: 0, vy: 0, swing: 0 };
+const ai = { x: 0, y: 0.3, vx: 0, vy: 0, plan: null, delay: 0 };
+let playerPlan = null;
+
+// ---------- Sound (generated, no files needed) ----------
+let ac = null;
+function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); }
+function beep(freq, dur, type = 'sine', vol = 0.25) {
+  if (!settings.sound || !ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.6, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  hit: () => beep(900, 0.07, 'triangle', 0.35),
+  bounce: () => beep(520, 0.06, 'sine', 0.3),
+  net: () => beep(180, 0.12, 'square', 0.12),
+  win: () => { beep(660, 0.12); setTimeout(() => beep(990, 0.18), 110); },
+  lose: () => { beep(330, 0.15, 'sawtooth', 0.12); setTimeout(() => beep(220, 0.22, 'sawtooth', 0.12), 130); }
+};
+
+// ---------- Input: mouse / touch ----------
+cv.addEventListener('pointermove', e => {
+  if (settings.mode !== 'mouse') return;
+  const off = e.pointerType === 'touch' ? 70 : 0; // keep paddle visible above finger
+  const [x, y] = unproj(e.clientX, e.clientY - off, PZ);
+  player.tx = clamp(x, -1.3, 1.3); player.ty = clamp(y, -0.05, 1.0);
+});
+cv.addEventListener('pointerdown', e => {
+  audio();
+  if (settings.mode === 'mouse') { const off = e.pointerType === 'touch' ? 70 : 0; const [x, y] = unproj(e.clientX, e.clientY - off, PZ); player.tx = clamp(x, -1.3, 1.3); player.ty = clamp(y, -0.05, 1.0); }
+  tryServe();
+});
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); audio(); tryServe(); }
+  if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+});
+
+// ---------- Input: phone tilt ----------
+const tilt = { x: 0, y: 0.3, zero: null, active: false };
+function onOrient(e) {
+  if (settings.mode !== 'tilt') return;
+  tilt.active = true;
+  const a = e.gamma || 0, b = e.beta || 0;
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  let lr, fb;
+  if (ang === 90) { lr = b; fb = -a; } else if (ang === -90 || ang === 270) { lr = -b; fb = a; } else { lr = a; fb = b; }
+  if (!tilt.zero) tilt.zero = { lr, fb };
+  tilt.x = clamp((lr - tilt.zero.lr) / 28, -1.2, 1.2);
+  tilt.y = clamp(0.3 + (tilt.zero.fb - fb) / 45, -0.02, 0.9);
+}
+function onMotion(e) {
+  if (settings.mode !== 'tilt') return;
+  const a = e.acceleration && e.acceleration.x != null ? e.acceleration : null;
+  if (!a) return;
+  const m = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+  player.swing = Math.max(player.swing, m * 0.3);
+  if (m > 13) tryServe();
+}
+async function enableTilt() {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== 'granted') throw new Error('denied');
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) {} }
+    }
+    window.addEventListener('deviceorientation', onOrient);
+    window.addEventListener('devicemotion', onMotion);
+    tilt.zero = null;
+    return true;
+  } catch (e) { return false; }
+}
+
+// ---------- Input: webcam motion tracking (no libraries, runs on-device) ----------
+const cam = { on: false, stream: null, prev: null, x: 0, y: 0.3, seen: 0, dot: null };
+const camC = $('camPrev'), camX = camC.getContext('2d', { willReadFrequently: true });
+const vid = $('vid');
+async function enableCamera() {
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: 'user' }, audio: false });
+    vid.srcObject = cam.stream; await vid.play();
+    cam.on = true; cam.prev = null; camC.style.display = 'block';
+    return true;
+  } catch (e) { return false; }
+}
+function stopCamera() {
+  if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = null; cam.on = false; camC.style.display = 'none';
+}
+function trackCamera() {
+  if (!cam.on || vid.readyState < 2) return;
+  const w = 64, h = 48;
+  camX.save(); camX.scale(-1, 1); camX.drawImage(vid, -w, 0, w, h); camX.restore(); // mirrored
+  const d = camX.getImageData(0, 0, w, h).data;
+  const g = new Uint8Array(w * h);
+  let sx = 0, sy = 0, sw = 0, n = 0;
+  for (let i = 0; i < w * h; i++) {
+    const v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+    g[i] = v;
+    if (cam.prev) {
+      const diff = Math.abs(v - cam.prev[i]);
+      if (diff > 26) {
+        const x = i % w, y = (i / w) | 0;
+        const wt = diff * (1.6 - y / h); // favour raised hands over the body
+        sx += x * wt; sy += y * wt; sw += wt; n++;
+      }
+    }
+  }
+  cam.prev = g;
+  if (n > 10 && sw > 0) {
+    const mx = sx / sw / w, my = sy / sw / h;
+    cam.x = clamp((mx - 0.5) * 2.6, -1.25, 1.25);
+    cam.y = clamp(0.02 + (1 - my) * 0.95, -0.02, 0.95);
+    cam.dot = [mx * w, my * h]; cam.seen = 0.4;
+  }
+  if (cam.dot) { camX.fillStyle = '#ff5a36'; camX.beginPath(); camX.arc(cam.dot[0], cam.dot[1], 3, 0, 7); camX.fill(); }
+}
+
+// ---------- Player / CPU updates ----------
+function updatePlayer(dt) {
+  let tx = player.tx, ty = player.ty, k = 1;
+  if (settings.mode === 'tilt') { tx = tilt.x; ty = tilt.y; k = 1 - Math.pow(0.0005, dt); }
+  if (settings.mode === 'camera') { trackCamera(); tx = cam.x; ty = cam.y; k = 1 - Math.pow(0.002, dt); }
+  const nx = settings.mode === 'mouse' ? tx : lerp(player.x, tx, k);
+  const ny = settings.mode === 'mouse' ? ty : lerp(player.y, ty, k);
+  const ivx = (nx - player.x) / Math.max(dt, 1e-3), ivy = (ny - player.y) / Math.max(dt, 1e-3);
+  player.vx = lerp(player.vx, ivx, 0.35); player.vy = lerp(player.vy, ivy, 0.35);
+  player.x = nx; player.y = ny;
+  player.swing = Math.max(0, player.swing - dt * 8);
+  // a hard flick also serves
+  if (S.phase === 'serve' && S.server === 'p' && S.phaseT > 0.5 && Math.hypot(player.vx, player.vy) > (settings.mode === 'mouse' ? 9 : 5)) tryServe();
+}
+
+function predict(toZ, dir) {
+  const b = Object.assign({}, S.ball); const dt = 1 / 240;
+  for (let i = 0; i < 900; i++) {
+    b.vy -= G * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+    if (b.y <= R && b.vy < 0 && Math.abs(b.x) <= W / 2 && b.z >= 0 && b.z <= L) { b.y = R; b.vy = -b.vy * 0.78; b.vx *= 0.97; b.vz *= 0.97; }
+    if ((dir > 0 && b.z >= toZ) || (dir < 0 && b.z <= toZ)) return { x: b.x, y: b.y };
+    if (b.y < FLOOR) return null;
+  }
+  return null;
+}
+function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) / 0.5; }
+function planAI() {
+  const d = DIFF[settings.diff];
+  const p = predict(AZ, 1);
+  ai.plan = p ? { x: p.x + gauss() * d.noise, y: p.y + gauss() * d.noise } : null;
+}
+function updateAI(dt) {
+  const d = DIFF[settings.diff];
+  let tx = 0, ty = 0.3;
+  if (S.phase === 'rally' && S.lastHitter === 'p' && S.ball.vz > 0 && ai.plan) { tx = ai.plan.x; ty = ai.plan.y; }
+  else if (S.phase === 'serve' && S.server === 'a') { tx = ai.x; ty = 0.3; }
+  ai.delay -= dt;
+  if (ai.delay > 0) { tx = ai.x; ty = ai.y; }
+  tx = clamp(tx, -1.2, 1.2); ty = clamp(ty, -0.02, 0.95);
+  const dx = tx - ai.x, dy = ty - ai.y, dist = Math.hypot(dx, dy);
+  const step = Math.min(dist, d.speed * dt);
+  const nx = dist > 1e-4 ? ai.x + dx / dist * step : ai.x, ny = dist > 1e-4 ? ai.y + dy / dist * step : ai.y;
+  ai.vx = (nx - ai.x) / dt; ai.vy = (ny - ai.y) / dt; ai.x = nx; ai.y = ny;
+}
+
+// ---------- Hitting ----------
+function hitBall(who, pad) {
+  const b = S.ball;
+  let tx, tz, T, checkNet = true;
+  if (who === 'p') {
+    const ox = b.x - pad.x, oy = b.y - pad.y;
+    const swing = Math.hypot(pad.vx, pad.vy) + player.swing;
+    tx = b.x * 0.25 + ox * 3.4 + clamp(pad.vx, -8, 8) * 0.05;
+    tz = L * 0.78 + oy * 2.0 + clamp(pad.vy, -8, 8) * 0.02;
+    tx = clamp(tx, -W * 0.64, W * 0.64); tz = clamp(tz, L * 0.55, L * 1.12);
+    T = clamp(0.78 - swing * 0.04, 0.42, 0.78);
+  } else {
+    const d = DIFF[settings.diff];
+    const away = settings.diff === 'hard' ? -Math.sign(player.x || 1) * W * 0.18 : 0;
+    tx = clamp(away + (Math.random() * 2 - 1) * W * 0.36, -W * 0.44, W * 0.44);
+    tz = L * (0.1 + Math.random() * 0.24);
+    T = d.T + Math.random() * 0.1;
+    if (S.phase === 'rally' && Math.random() < d.err) {
+      const kind = Math.random();
+      if (kind < 0.4) tx = (Math.random() < 0.5 ? -1 : 1) * W * (0.56 + Math.random() * 0.1);
+      else if (kind < 0.75) tz = -0.12 - Math.random() * 0.2;
+      else { checkNet = false; T = 0.34; tz = L * 0.3; }
+    }
+  }
+  const solve = () => { b.vx = (tx - b.x) / T; b.vz = (tz - b.z) / T; b.vy = (0.5 * G * T * T - b.y) / T; };
+  solve();
+  if (checkNet) {
+    for (let i = 0; i < 12; i++) {
+      const tn = (L / 2 - b.z) / b.vz;
+      const yn = b.y + b.vy * tn - 0.5 * G * tn * tn;
+      if (yn > NET + R + 0.03) break;
+      T += 0.05; solve();
+    }
+  }
+  S.lastHitter = who; S.bounced = false; S.phase = 'rally'; S.rally++;
+  if (who === 'p') { ai.delay = DIFF[settings.diff].react; planAI(); playerPlan = null; }
+  else { playerPlan = predict(PZ, -1); }
+  sfx.hit();
+}
+
+function tryServe() {
+  if (!S.running || S.paused) return;
+  if (S.phase === 'serve' && S.server === 'p' && S.phaseT > 0.25) {
+    S.ball.x = player.x; S.ball.y = player.y + 0.1; S.ball.z = PZ + 0.02;
+    hitBall('p', { x: player.x, y: player.y, vx: player.vx * 0.3, vy: 0 });
+  }
+}
+
+// ---------- Rules ----------
+const other = w => (w === 'p' ? 'a' : 'p');
+function onBounce(side) {
+  sfx.bounce();
+  if (S.phase !== 'rally') return;
+  if (side === S.lastHitter) return point(other(S.lastHitter), S.lastHitter === 'p' ? 'Fault!' : 'CPU fault!');
+  if (S.bounced) return point(S.lastHitter, S.lastHitter === 'p' ? 'Winner!' : 'Too slow!');
+  S.bounced = true;
+  if (side === 'a') planAI(); else playerPlan = predict(PZ, -1);
+}
+function onDead() {
+  if (S.phase !== 'rally') return;
+  if (S.bounced) point(S.lastHitter, S.lastHitter === 'p' ? 'Point!' : 'Missed!');
+  else point(other(S.lastHitter), S.lastHitter === 'p' ? 'Out!' : 'CPU hit it out!');
+}
+function point(winner, why) {
+  if (winner === 'p') { S.ps++; sfx.win(); } else { S.as++; sfx.lose(); }
+  if (S.rally > S.bestRally) { S.bestRally = S.rally; store.set('bestRally', S.bestRally); }
+  S.phase = 'point'; S.phaseT = 0; S.rally = 0; playerPlan = null; ai.plan = null;
+  flash(why);
+  updateHUD();
+}
+function nextServe() {
+  const tot = S.ps + S.as;
+  if ((S.ps >= 11 || S.as >= 11) && Math.abs(S.ps - S.as) >= 2) return gameOver();
+  S.server = (S.ps >= 10 && S.as >= 10) ? (tot % 2 === 0 ? 'p' : 'a') : (Math.floor(tot / 2) % 2 === 0 ? 'p' : 'a');
+  S.phase = 'serve'; S.phaseT = 0; S.lastHitter = null; S.bounced = false; S.trail = [];
+  const b = S.ball; b.vx = b.vy = b.vz = 0;
+  if (S.server === 'a') { b.x = ai.x; b.y = ai.y + 0.1; b.z = AZ - 0.03; }
+  updateHUD();
+}
+function gameOver() {
+  S.phase = 'over';
+  const won = S.ps > S.as;
+  const wins = store.get('wins', 0) + (won ? 1 : 0), games = store.get('games', 0) + 1;
+  store.set('wins', wins); store.set('games', games);
+  $('pTitle').textContent = won ? '🏆 You win!' : 'CPU wins';
+  $('pSub').textContent = `${S.ps} – ${S.as}  ·  Longest rally: ${S.bestRally}  ·  Record: ${wins}/${games} wins`;
+  $('bResume').textContent = 'Play again';
+  $('pauseOv').classList.remove('hidden');
+  S.paused = true;
+}
+
+// ---------- Physics ----------
+function physics(dt) {
+  const b = S.ball;
+  if (S.phase === 'serve') {
+    if (S.server === 'p') { b.x = player.x; b.y = player.y + 0.1 + Math.abs(Math.sin(S.phaseT * 4)) * 0.08; b.z = PZ + 0.02; }
+    else { b.x = ai.x; b.y = ai.y + 0.1; b.z = AZ - 0.03; if (S.phaseT > 1.1) { b.y = ai.y; hitBall('a', ai); } }
+    return;
+  }
+  const pz = b.z;
+  b.vy -= G * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+  // table
+  if (b.y <= R && b.vy < 0 && Math.abs(b.x) <= W / 2 && b.z >= 0 && b.z <= L) {
+    b.y = R; b.vy = -b.vy * 0.78; b.vx *= 0.97; b.vz *= 0.97;
+    onBounce(b.z < L / 2 ? 'p' : 'a');
+  }
+  // net
+  if ((pz - L / 2) * (b.z - L / 2) <= 0 && pz !== b.z && Math.abs(b.x) < W / 2 + 0.15 && b.y < NET + R && b.y > -0.02) {
+    b.z = pz; b.vz = -b.vz * 0.15; b.vy *= 0.3; b.vx *= 0.3; sfx.net();
+  }
+  // player hit
+  if (S.phase === 'rally' && S.lastHitter === 'a' && S.bounced && b.vz < 0 && pz > PZ && b.z <= PZ) {
+    if (Math.hypot(b.x - player.x, b.y - player.y) < REACH[settings.mode]) hitBall('p', player);
+  }
+  // CPU hit
+  if (S.phase === 'rally' && S.lastHitter === 'p' && S.bounced && b.vz > 0 && pz < AZ && b.z >= AZ) {
+    if (Math.hypot(b.x - ai.x, b.y - ai.y) < DIFF[settings.diff].reach) hitBall('a', ai);
+  }
+  // floor / out
+  if (b.y <= FLOOR + R && b.vy < 0) { b.y = FLOOR + R; b.vy = -b.vy * 0.5; b.vx *= 0.8; b.vz *= 0.8; onDead(); }
+  if (b.z < -1.2 || b.z > L + 1.5) onDead();
+}
+
+// ---------- Rendering ----------
+function poly(pts, fill, stroke, lw) {
+  ctx.beginPath();
+  pts.forEach((p, i) => { const s = proj(p[0], p[1], p[2]); i ? ctx.lineTo(s[0], s[1]) : ctx.moveTo(s[0], s[1]); });
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+}
+function line(a, b, color, lw) {
+  const p = proj(...a), q = proj(...b);
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
+}
+function drawRoom() {
+  const wall = ctx.createLinearGradient(0, 0, 0, cy);
+  wall.addColorStop(0, '#0a0f24'); wall.addColorStop(1, '#1a2350');
+  ctx.fillStyle = wall; ctx.fillRect(0, 0, Ws, cy + 1);
+  const fl = ctx.createLinearGradient(0, cy, 0, Hs);
+  fl.addColorStop(0, '#2a1d3f'); fl.addColorStop(1, '#4a2f45');
+  ctx.fillStyle = fl; ctx.fillRect(0, cy, Ws, Hs - cy);
+  ctx.globalAlpha = 0.18;
+  for (let x = -6; x <= 6; x += 1) line([x, FLOOR, -1], [x, FLOOR, 18], '#ffffff', 1);
+  for (let z = 0; z <= 18; z += 1.5) line([-6, FLOOR, z], [6, FLOOR, z], '#ffffff', 1);
+  ctx.globalAlpha = 1;
+  // spotlight
+  const g = ctx.createRadialGradient(cx, cy + f * 0.25, 10, cx, cy + f * 0.25, f * 0.9);
+  g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, Ws, Hs);
+}
+function drawTable() {
+  const h = W / 2;
+  // legs
+  [[-h + 0.12, 0.35], [h - 0.12, 0.35], [-h + 0.12, L - 0.35], [h - 0.12, L - 0.35]].forEach(([x, z]) => {
+    line([x, -0.03, z], [x, FLOOR, z], '#11131c', Math.max(2, proj(x, 0, z)[2] * 0.04));
+  });
+  poly([[-h, 0, 0], [h, 0, 0], [h, -0.035, 0], [-h, -0.035, 0]], '#0d2f5c');
+  poly([[-h, 0, 0], [h, 0, 0], [h, 0, L], [-h, 0, L]], '#1d5fb0');
+  const lw = 2;
+  poly([[-h + 0.01, 0, 0.01], [h - 0.01, 0, 0.01], [h - 0.01, 0, L - 0.01], [-h + 0.01, 0, L - 0.01]], null, '#f4f6ff', lw);
+  line([0, 0, 0], [0, 0, L], 'rgba(244,246,255,0.8)', 1.2);
+}
+function drawNet() {
+  const e = W / 2 + 0.15;
+  poly([[-e, 0, L / 2], [e, 0, L / 2], [e, NET, L / 2], [-e, NET, L / 2]], 'rgba(230,235,255,0.22)');
+  ctx.globalAlpha = 0.35;
+  for (let x = -e; x <= e; x += 0.05) line([x, 0, L / 2], [x, NET, L / 2], '#ffffff', 0.6);
+  ctx.globalAlpha = 1;
+  line([-e, NET, L / 2], [e, NET, L / 2], '#ffffff', 2.5);
+  line([-e, 0, L / 2], [-e, NET, L / 2], '#222', 3); line([e, 0, L / 2], [e, NET, L / 2], '#222', 3);
+}
+function drawBall() {
+  const b = S.ball;
+  const over = Math.abs(b.x) <= W / 2 && b.z >= 0 && b.z <= L;
+  const gy = over ? 0 : FLOOR;
+  const sh = proj(b.x, gy, b.z), hgt = Math.max(0, b.y - gy);
+  ctx.fillStyle = `rgba(0,0,0,${clamp(0.45 - hgt * 0.4, 0.08, 0.45)})`;
+  ctx.beginPath(); ctx.ellipse(sh[0], sh[1], R * 1.2 * sh[2] * (1 + hgt), R * 0.5 * sh[2] * (1 + hgt), 0, 0, 7); ctx.fill();
+  // trail
+  for (let i = 0; i < S.trail.length; i++) {
+    const t = S.trail[i], p = proj(t[0], t[1], t[2]);
+    ctx.fillStyle = `rgba(255,190,120,${(i / S.trail.length) * 0.25})`;
+    ctx.beginPath(); ctx.arc(p[0], p[1], R * p[2] * 0.9, 0, 7); ctx.fill();
+  }
+  const p = proj(b.x, b.y, b.z), r = Math.max(2.5, R * 1.15 * p[2]);
+  const g = ctx.createRadialGradient(p[0] - r * 0.35, p[1] - r * 0.35, r * 0.1, p[0], p[1], r);
+  g.addColorStop(0, '#fffbe8'); g.addColorStop(1, '#ff9a3c');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill();
+}
+function drawPaddle(x, y, z, rubber, alpha) {
+  const p = proj(x, y, z), s = p[2];
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#c9975b';
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(p[0] - 0.014 * s, p[1] + 0.06 * s, 0.028 * s, 0.1 * s, 0.01 * s) : ctx.rect(p[0] - 0.014 * s, p[1] + 0.06 * s, 0.028 * s, 0.1 * s); ctx.fill();
+  ctx.fillStyle = '#1b1b1b'; ctx.beginPath(); ctx.ellipse(p[0], p[1], 0.08 * s, 0.085 * s, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = rubber; ctx.beginPath(); ctx.ellipse(p[0], p[1], 0.074 * s, 0.079 * s, 0, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function drawAssist() {
+  if (!settings.assist || !playerPlan || S.phase !== 'rally' || S.lastHitter !== 'a') return;
+  const p = proj(playerPlan.x, playerPlan.y, PZ), r = REACH[settings.mode] * p[2] * 0.6;
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+}
+function render() {
+  ctx.clearRect(0, 0, Ws, Hs);
+  drawRoom();
+  drawTable();
+  drawPaddle(ai.x, ai.y, AZ, '#202020', 1);
+  const farSide = S.ball.z > L / 2;
+  if (farSide) drawBall();
+  drawNet();
+  if (!farSide) drawBall();
+  drawAssist();
+  drawPaddle(player.x, player.y, PZ - 0.02, '#d8262f', 0.82);
+  // message fade
+  const m = $('msg'); m.style.opacity = S.msgT > 0 ? 1 : 0;
+}
+
+// ---------- HUD / UI ----------
+function flash(t, dur = 1.3) { $('msg').textContent = t; S.msgT = dur; }
+function updateHUD() {
+  $('sP').textContent = S.ps; $('sA').textContent = S.as;
+  $('scP').classList.toggle('serve', S.server === 'p'); $('scA').classList.toggle('serve', S.server === 'a');
+  let h = '';
+  if (S.phase === 'serve' && S.server === 'p') h = settings.mode === 'mouse' ? 'Your serve — click / tap / Space (or flick the paddle)' : settings.mode === 'tilt' ? 'Your serve — swing the phone or tap' : 'Your serve — swing your hand fast or press Space';
+  else if (settings.mode === 'camera') h = cam.on ? 'Move your hand in front of the camera — the orange dot is your paddle' : 'Camera off';
+  else if (settings.mode === 'tilt') h = 'Tilt to move · 🎯 recalibrates';
+  $('hint').textContent = h;
+}
+function togglePause() {
+  if (!S.running || S.phase === 'over') return;
+  S.paused = !S.paused;
+  $('pTitle').textContent = 'Paused'; $('pSub').textContent = `${S.ps} – ${S.as}`; $('bResume').textContent = 'Resume';
+  $('pauseOv').classList.toggle('hidden', !S.paused);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && S.running && !S.paused) togglePause(); });
+
+const tips = {
+  mouse: 'Move the mouse (or drag your finger) to position the paddle. Hit the ball off-centre to aim left/right; swing faster for a faster shot.',
+  tilt: 'Hold your phone like a bat. Tilt left/right to move, tilt forward/back to raise/lower. Swing the phone to serve. Tap 🎯 to recalibrate.',
+  camera: 'Stand back so your upper body is in view and wave your hand — the paddle follows your movement. Good lighting helps. Video never leaves your device.'
+};
+function selectOpt(groupId, attr, val) {
+  document.querySelectorAll(`#${groupId} .opt`).forEach(b => b.classList.toggle('on', b.dataset[attr] === val));
+}
+function refreshMenu() {
+  selectOpt('modeOpts', 'mode', settings.mode); selectOpt('diffOpts', 'diff', settings.diff);
+  $('assist').checked = settings.assist; $('sound').checked = settings.sound;
+  $('modeTip').textContent = tips[settings.mode];
+  const wins = store.get('wins', 0), games = store.get('games', 0);
+  $('stats').textContent = games ? `Record: ${wins} wins from ${games} games · Longest rally: ${S.bestRally}` : '';
+  $('offline').textContent = navigator.onLine ? '' : '✈️ You are offline — no problem, the game runs locally.';
+}
+$('modeOpts').addEventListener('click', e => { const b = e.target.closest('.opt'); if (!b) return; settings.mode = b.dataset.mode; store.set('mode', settings.mode); refreshMenu(); });
+$('diffOpts').addEventListener('click', e => { const b = e.target.closest('.opt'); if (!b) return; settings.diff = b.dataset.diff; store.set('diff', settings.diff); refreshMenu(); });
+$('assist').onchange = e => { settings.assist = e.target.checked; store.set('assist', settings.assist); };
+$('sound').onchange = e => { settings.sound = e.target.checked; store.set('sound', settings.sound); };
+
+$('bPlay').onclick = async () => {
+  audio();
+  if (settings.mode !== 'camera') stopCamera();
+  if (settings.mode === 'tilt') {
+    const ok = await enableTilt();
+    if (!ok) { $('modeTip').textContent = 'Motion sensors were blocked or are not available on this device. Use Mouse/Touch, or allow motion access in your browser settings.'; return; }
+  }
+  if (settings.mode === 'camera' && !cam.on) {
+    const ok = await enableCamera();
+    if (!ok) { $('modeTip').textContent = 'Could not open the camera. Allow camera access (the site must be on https:// or opened as a local file) and try again.'; return; }
+  }
+  $('bCal').style.display = settings.mode === 'tilt' ? '' : 'none';
+  $('menu').classList.add('hidden');
+  startGame();
+};
+function startGame() {
+  S.ps = 0; S.as = 0; S.running = true; S.paused = false; S.rally = 0;
+  player.x = player.tx = 0; player.y = player.ty = 0.25; ai.x = 0; ai.y = 0.3;
+  S.ball.x = 0; S.ball.y = 0.3; S.ball.z = 0;
+  nextServe();
+  flash('First to 11!', 1.2);
+}
+$('bResume').onclick = () => {
+  if (S.phase === 'over') { $('pauseOv').classList.add('hidden'); startGame(); return; }
+  togglePause();
+};
+$('bMenu').onclick = () => { S.running = false; S.paused = false; $('pauseOv').classList.add('hidden'); stopCamera(); refreshMenu(); $('menu').classList.remove('hidden'); };
+$('bPause').onclick = togglePause;
+$('bCal').onclick = () => { tilt.zero = null; flash('Recalibrated', 0.8); };
+$('bFs').onclick = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) {} };
+
+// install prompt
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('bInstall').style.display = 'block'; });
+$('bInstall').onclick = async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('bInstall').style.display = 'none'; };
+window.addEventListener('online', refreshMenu); window.addEventListener('offline', refreshMenu);
+
+// ---------- Main loop ----------
+let last = performance.now(), hudT = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  if (S.running && !S.paused) {
+    updatePlayer(dt); updateAI(dt);
+    const n = Math.ceil(dt / (1 / 240));
+    for (let i = 0; i < n; i++) physics(dt / n);
+    S.phaseT += dt; S.msgT -= dt;
+    if (S.phase === 'rally' || S.phase === 'point') { S.trail.push([S.ball.x, S.ball.y, S.ball.z]); if (S.trail.length > 10) S.trail.shift(); }
+    if (S.phase === 'point' && S.phaseT > 1.3) nextServe();
+    hudT -= dt; if (hudT <= 0) { updateHUD(); hudT = 0.25; }
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+refreshMenu();
+requestAnimationFrame(frame);
+
+// ---------- Offline support ----------
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+})();
+</script>
+</body>
+</html>
